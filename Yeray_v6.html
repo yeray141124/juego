@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Strike 3D</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: sans-serif; }
+        canvas { display: block; }
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            border: 2px solid rgba(0, 255, 255, 0.7);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 4px;
+            height: 4px;
+            background: cyan;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer" class="absolute inset-0 z-10 flex flex-col items-center justify-between p-6 pointer-events-none">
+        
+        <div class="w-full flex justify-between items-start">
+            <div class="bg-black/50 backdrop-blur-md border-b-4 border-cyan-500 p-4 rounded-lg text-white shadow-lg">
+                <p class="text-xs uppercase tracking-widest text-cyan-400">Puntuación</p>
+                <p id="score" class="text-3xl font-bold">0</p>
+            </div>
+            <div class="bg-black/50 backdrop-blur-md border-b-4 border-pink-500 p-4 rounded-lg text-white shadow-lg text-right">
+                <p class="text-xs uppercase tracking-widest text-pink-400">Tiempo</p>
+                <p id="timer" class="text-3xl font-bold">60</p>
+            </div>
+        </div>
+
+        <div id="menu" class="bg-black/80 backdrop-blur-xl p-8 rounded-2xl border border-white/20 text-center pointer-events-auto max-w-md">
+            <h1 class="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-purple-500 mb-4">NEON STRIKE</h1>
+            <p class="text-gray-300 mb-6">Destruye todos los objetivos antes de que el tiempo se agote. Usa el ratón para apuntar y disparar.</p>
+            <button id="start-btn" class="bg-cyan-500 hover:bg-cyan-400 text-black font-bold py-3 px-8 rounded-full transition-all transform hover:scale-105 active:scale-95 shadow-[0_0_20px_rgba(6,182,212,0.5)]">
+                INICIAR JUEGO
+            </button>
+        </div>
+
+        <div id="crosshair"></div>
+        <div class="text-white/30 text-sm">Mueve el ratón para apuntar • Click para disparar</div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Configuración Global ---
+        let scene, camera, renderer, gun;
+        let targets = [];
+        let score = 0;
+        let timeLeft = 60;
+        let gameActive = false;
+        let clock = new THREE.Clock();
+
+        const scoreEl = document.getElementById('score');
+        const timerEl = document.getElementById('timer');
+        const menuEl = document.getElementById('menu');
+        const startBtn = document.getElementById('start-btn');
+
+        // --- Inicialización ---
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050505);
+            scene.fog = new THREE.FogExp2(0x050505, 0.05);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            // Luces
+            const ambientLight = new THREE.AmbientLight(0x404040, 2);
+            scene.add(ambientLight);
+
+            const pointLight = new THREE.PointLight(0x00ffff, 100, 50);
+            pointLight.position.set(5, 5, 5);
+            scene.add(pointLight);
+
+            // Suelo (Grid)
+            const grid = new THREE.GridHelper(100, 50, 0x00ffff, 0x222222);
+            grid.position.y = -2;
+            scene.add(grid);
+
+            // Crear el Arma (Simple representación geométrica)
+            createGun();
+
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('mousedown', shoot);
+        }
+
+        function createGun() {
+            const gunGroup = new THREE.Group();
+            
+            // Cuerpo del arma
+            const bodyGeo = new THREE.BoxGeometry(0.3, 0.4, 1.2);
+            const bodyMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            
+            // Cañón con brillo neon
+            const barrelGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.8);
+            const barrelMat = new THREE.MeshPhongMaterial({ color: 0x00ffff, emissive: 0x00ffff });
+            const barrel = new THREE.Mesh(barrelGeo, barrelMat);
+            barrel.rotation.x = Math.PI / 2;
+            barrel.position.z = -0.6;
+
+            gunGroup.add(body);
+            gunGroup.add(barrel);
+            
+            scene.add(gunGroup);
+            gun = gunGroup;
+        }
+
+        // --- Lógica del Juego ---
+        function spawnTarget() {
+            if(!gameActive) return;
+
+            const geo = new THREE.SphereGeometry(0.5, 32, 32);
+            const mat = new THREE.MeshPhongMaterial({ 
+                color: 0xff0066, 
+                emissive: 0xff0066,
+                shininess: 100 
+            });
+            const sphere = new THREE.Mesh(geo, mat);
+
+            sphere.position.x = (Math.random() - 0.5) * 20;
+            sphere.position.y = Math.random() * 5 + 0.5;
+            sphere.position.z = -Math.random() * 15 - 5;
+
+            scene.add(sphere);
+            targets.push(sphere);
+
+            // Auto-eliminar si no se le dispara
+            setTimeout(() => {
+                if(scene.children.includes(sphere)) {
+                    scene.remove(sphere);
+                    targets = targets.filter(t => t !== sphere);
+                }
+            }, 3000);
+        }
+
+        function shoot() {
+            if(!gameActive) return;
+
+            // Feedback visual del arma (Retroceso)
+            gun.position.z += 0.2;
+
+            // Raycaster para detectar impacto
+            const raycaster = new THREE.Raycaster();
+            const direction = new THREE.Vector3(0, 0, -1);
+            direction.applyQuaternion(camera.quaternion);
+            raycaster.set(camera.position, direction);
+
+            const intersects = raycaster.intersectObjects(targets);
+
+            if (intersects.length > 0) {
+                const object = intersects[0].object;
+                scene.remove(object);
+                targets = targets.filter(t => t !== object);
+                score += 10;
+                scoreEl.innerText = score;
+            }
+        }
+
+        function startGame() {
+            score = 0;
+            timeLeft = 60;
+            scoreEl.innerText = score;
+            gameActive = true;
+            menuEl.classList.add('hidden');
+            
+            // Pointer Lock (Bloquear mouse para girar cámara)
+            document.body.requestPointerLock();
+
+            // Spawn inicial
+            const interval = setInterval(() => {
+                if(timeLeft <= 0) {
+                    clearInterval(interval);
+                    endGame();
+                } else {
+                    spawnTarget();
+                    timeLeft--;
+                    timerEl.innerText = timeLeft;
+                }
+            }, 1000);
+        }
+
+        function endGame() {
+            gameActive = false;
+            document.exitPointerLock();
+            menuEl.classList.remove('hidden');
+            menuEl.querySelector('h1').innerText = "FIN DE PARTIDA";
+            menuEl.querySelector('p').innerText = `Tu puntuación final fue: ${score}`;
+            startBtn.innerText = "REINTENTAR";
+        }
+
+        // --- Controles de Cámara y Animación ---
+        let pitch = 0;
+        let yaw = 0;
+
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement === document.body) {
+                const sensitivity = 0.002;
+                yaw -= e.movementX * sensitivity;
+                pitch -= e.movementY * sensitivity;
+                pitch = Math.max(-Math.PI/3, Math.min(Math.PI/3, pitch)); // Limitar rotación vertical
+            }
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if(gameActive) {
+                // Actualizar rotación de cámara
+                camera.rotation.set(pitch, yaw, 0, 'YXZ');
+
+                // Posicionar arma frente a la cámara suavemente
+                const offset = new THREE.Vector3(0.4, -0.4, -1);
+                offset.applyQuaternion(camera.quaternion);
+                gun.position.copy(camera.position).add(offset);
+                gun.quaternion.copy(camera.quaternion);
+                
+                // Suavizar el retroceso
+                gun.position.lerp(gun.position, 0.1);
+                gun.position.z = THREE.MathUtils.lerp(gun.position.z, gun.position.z, 0.1);
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Eventos
+        startBtn.addEventListener('click', startGame);
+
+        init();
+        animate();
+    </script>
+</body>
+</html>
